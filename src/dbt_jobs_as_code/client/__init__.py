@@ -254,9 +254,18 @@ class DBTCloud:
         if self._use_desc_for_id:
             jobs = [DBTCloud._pre_process_job_data(job) for job in jobs]
 
+        return self._build_job_definitions(jobs)
+
+    @staticmethod
+    def _build_job_definitions(raw_jobs: list[dict]) -> list[JobDefinition]:
+        """Turn the jobs returned by the API into JobDefinitions.
+
+        A job that fails validation is skipped with a warning, unless it has an
+        [[identifier]] (meaning dbt-jobs-as-code manages it): those raise, listing all of them.
+        """
         valid_jobs: list[JobDefinition] = []
         invalid_managed_jobs: list[str] = []
-        for raw_job in jobs:
+        for raw_job in raw_jobs:
             try:
                 valid_jobs.append(JobDefinition(**raw_job))
             except ValueError as e:
@@ -277,7 +286,10 @@ class DBTCloud:
 
     @staticmethod
     def _is_managed(raw_job: dict) -> bool:
-        """A job is managed when its name carries an [[identifier]]. A malformed identifier counts as managed."""
+        """True if the job name has an [[identifier]] tag, which dbt-jobs-as-code adds to the jobs it manages.
+
+        A tag that can't be parsed, like [[a:b:c]], still counts: the job was tagged by the tool.
+        """
         try:
             return (
                 JobDefinition._extract_identifier_from_name(raw_job.get("name") or "").identifier
