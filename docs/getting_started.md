@@ -119,6 +119,8 @@ The main commands are `plan` and `sync`. Both commands require a YML jobs defini
           - DBT_ENV2: My val2
     ```
 
+The `schedule` block is only needed when `triggers.schedule` is `true`. For jobs that don't run on a schedule (`triggers.schedule: false`, or not set), it can be left out: a placeholder cron that never runs is sent to dbt Cloud. `ci` and `merge` jobs never need it either.
+
 ### Typical flows
 
 There is also a list of typical flows leveraging `dbt-jobs-as-code` in the [typical flows](typical_flows.md) page.

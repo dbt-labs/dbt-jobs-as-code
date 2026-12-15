@@ -112,6 +112,8 @@ Templating also allows people to version control those YAML files and to have di
 
 The example above is also available under `example_jobs_file/jobs_templated...` in the repo.
 
+If `triggers.schedule` is templated, the `schedule` block can only be left out in the environments where it renders to `false`. In an environment where it renders to `true`, loading the file fails because the schedule is missing.
+
 ## Additional considerations
 
 When using templates, you might also want to use the flag `--limit-projects-envs-to-yml`. This flag will make sure that only the projects and environments of the rendered YAML files will be checked to see what jobs to create/delete/update.

@@ -106,16 +106,31 @@
         ]
       },
       "if": {
-        "properties": {
-          "job_type": {
-            "enum": [
-              "ci",
-              "merge"
+        "anyOf": [
+          {
+            "properties": {
+              "job_type": {
+                "enum": [
+                  "ci",
+                  "merge"
+                ]
+              }
+            },
+            "required": [
+              "job_type"
             ]
+          },
+          {
+            "properties": {
+              "triggers": {
+                "properties": {
+                  "schedule": {
+                    "const": false
+                  }
+                }
+              }
+            }
           }
-        },
-        "required": [
-          "job_type"
         ]
       },
       "not": {
