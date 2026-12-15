@@ -41,6 +41,7 @@ class DBTCloud:
         self._environment_variable_cache: dict[
             int, dict[str, CustomEnvironmentVariablePayload]
         ] = {}
+        self._created_job_ids: dict[str, int] = {}
 
         self.base_url = base_url.rstrip("/")
         self._headers = {
@@ -150,18 +151,23 @@ class DBTCloud:
         raw_data = response.json()["data"]
         if self._use_desc_for_id:
             raw_data = DBTCloud._pre_process_job_data(raw_data)
-            return JobDefinition(**raw_data)
-        return JobDefinition(**raw_data, identifier=job.identifier)
+            created_job = JobDefinition(**raw_data)
+        else:
+            created_job = JobDefinition(**raw_data, identifier=job.identifier)
+
+        if job.identifier and created_job.id is not None:
+            self._created_job_ids[job.identifier] = created_job.id
+        return created_job
 
     def set_self_deferring(self, job: JobDefinition, identifier: str) -> JobDefinition:
         """Point a self-deferring job's deferral at itself.
 
         Used right after creating a brand-new self-deferring job: its id didn't exist
         yet when the create payload was built, so `deferring_job_definition_id` was
-        sent as null. Resolve the now-real id by identifier and patch it in.
+        sent as null. Take the now-real id from the create response and patch it in.
         """
-        mapping_job_identifier_job_id = self.build_mapping_job_identifier_job_id()
-        if identifier not in mapping_job_identifier_job_id:
+        job_id = self._created_job_ids.get(identifier)
+        if job_id is None:
             # Most likely the preceding "create job" change failed, so there's
             # nothing in dbt Cloud to point at itself yet. Raise the same exception
             # type as the rest of this client so ChangeSet.apply() records this as
@@ -170,7 +176,7 @@ class DBTCloud:
                 f"Could not set up self-deferring for job '{identifier}': "
                 "the job was not found in dbt Cloud (did its creation fail?)"
             )
-        job.id = mapping_job_identifier_job_id[identifier]
+        job.id = job_id
         logger.info("Setting '{job_name}' to compare against itself (This Job)", job_name=job.name)
         return self.update_job(job)
 
@@ -378,9 +384,13 @@ class DBTCloud:
 
         # handle the case where the job was not created when we queued the function call
         if yml_job_identifier and not job_id:
-            # TODO  - we shouldn't have to call the API so many times
-            mapping_job_identifier_job_id = self.build_mapping_job_identifier_job_id()
-            job_id = mapping_job_identifier_job_id[yml_job_identifier]
+            job_id = self._created_job_ids.get(yml_job_identifier)
+            if job_id is None:
+                raise DBTCloudException(
+                    f"Could not create the env var {custom_env_var.name} for job "
+                    f"'{yml_job_identifier}': the job was not found in dbt Cloud "
+                    "(did its creation fail?)"
+                )
             custom_env_var.job_definition_id = job_id
 
         # the endpoint is different for updating an overwrite vs creating one
