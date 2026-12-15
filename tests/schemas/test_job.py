@@ -194,6 +194,8 @@ class TestJobFiltering:
         assert jobs[1] not in result
 
 
+SCHEDULE_TRIGGER_ON = {"schedule": True}
+
 BASE_JOB_DATA = {
     "name": "Test Job",
     "account_id": 1,
@@ -218,13 +220,41 @@ class TestScheduleConditionalRequirement:
         assert job.schedule is not None  # defaults to Schedule()
 
     @pytest.mark.parametrize("job_type", ["scheduled", "other"])
-    def test_pydantic_schedule_required_for_scheduled_other(self, job_type):
+    def test_pydantic_schedule_required_for_scheduled_other_with_schedule_trigger(self, job_type):
         with pytest.raises(ValidationError, match="schedule"):
-            JobDefinition(**{**BASE_JOB_DATA, "job_type": job_type})
+            JobDefinition(
+                **{**BASE_JOB_DATA, "triggers": SCHEDULE_TRIGGER_ON, "job_type": job_type}
+            )
 
-    def test_pydantic_schedule_required_when_job_type_absent(self):
+    def test_pydantic_schedule_required_when_job_type_absent_with_schedule_trigger(self):
         with pytest.raises(ValidationError, match="schedule"):
-            JobDefinition(**BASE_JOB_DATA)  # job_type defaults to "scheduled"
+            JobDefinition(**{**BASE_JOB_DATA, "triggers": SCHEDULE_TRIGGER_ON})
+
+    @pytest.mark.parametrize("triggers", [{}, {"schedule": False}, {"schedule": "False"}])
+    @pytest.mark.parametrize("job_type", ["scheduled", "other"])
+    def test_pydantic_schedule_optional_when_schedule_trigger_is_off(self, triggers, job_type):
+        job = JobDefinition(**{**BASE_JOB_DATA, "triggers": triggers, "job_type": job_type})
+        assert job.schedule is not None
+        assert job.schedule.cron == "0 0 1 1 *"
+
+    def test_pydantic_schedule_null_is_the_same_as_omitted_when_schedule_trigger_is_off(self):
+        job = JobDefinition(**{**BASE_JOB_DATA, "triggers": {"schedule": False}, "schedule": None})
+        assert job.schedule is not None
+        assert job.schedule.cron == "0 0 1 1 *"
+
+    def test_pydantic_explicit_schedule_is_kept_when_schedule_trigger_is_off(self):
+        job = JobDefinition(
+            **{**BASE_JOB_DATA, "triggers": {"schedule": False}, "schedule": {"cron": "5 4 * * *"}}
+        )
+        assert job.schedule is not None
+        assert job.schedule.cron == "5 4 * * *"
+
+    def test_pydantic_schedule_trigger_on_with_schedule_is_valid(self):
+        job = JobDefinition(
+            **{**BASE_JOB_DATA, "triggers": SCHEDULE_TRIGGER_ON, "schedule": {"cron": "5 4 * * *"}}
+        )
+        assert job.schedule is not None
+        assert job.schedule.cron == "5 4 * * *"
 
     # -- JSON schema tests --
 
@@ -232,7 +262,7 @@ class TestScheduleConditionalRequirement:
     def json_schema(self):
         return json.loads(generate_config_schema())
 
-    def _config_instance(self, job_type=None, include_schedule=False):
+    def _config_instance(self, job_type=None, include_schedule=False, triggers=None):
         """Build a minimal config dict for JSON schema validation."""
         job = {
             "name": "Test Job",
@@ -240,7 +270,7 @@ class TestScheduleConditionalRequirement:
             "project_id": 1,
             "environment_id": 1,
             "settings": {},
-            "triggers": {},
+            "triggers": triggers or {},
             "execute_steps": ["dbt build"],
             "run_generate_sources": False,
             "generate_docs": False,
@@ -257,13 +287,33 @@ class TestScheduleConditionalRequirement:
         validate(instance=instance, schema=json_schema)
 
     @pytest.mark.parametrize("job_type", ["scheduled", "other"])
-    def test_json_schema_schedule_required_for_scheduled_other(self, json_schema, job_type):
-        instance = self._config_instance(job_type=job_type, include_schedule=False)
+    def test_json_schema_schedule_required_for_scheduled_other_with_schedule_trigger(
+        self, json_schema, job_type
+    ):
+        instance = self._config_instance(
+            job_type=job_type, include_schedule=False, triggers=SCHEDULE_TRIGGER_ON
+        )
         with pytest.raises(JsonSchemaValidationError, match="schedule"):
             validate(instance=instance, schema=json_schema)
 
-    def test_json_schema_schedule_required_when_job_type_absent(self, json_schema):
-        instance = self._config_instance(include_schedule=False)
+    def test_json_schema_schedule_required_when_job_type_absent_with_schedule_trigger(
+        self, json_schema
+    ):
+        instance = self._config_instance(include_schedule=False, triggers=SCHEDULE_TRIGGER_ON)
+        with pytest.raises(JsonSchemaValidationError, match="schedule"):
+            validate(instance=instance, schema=json_schema)
+
+    @pytest.mark.parametrize("triggers", [{}, {"schedule": False}])
+    @pytest.mark.parametrize("job_type", ["scheduled", "other", None])
+    def test_json_schema_schedule_optional_when_schedule_trigger_is_off(
+        self, json_schema, triggers, job_type
+    ):
+        instance = self._config_instance(job_type=job_type, triggers=triggers)
+        validate(instance=instance, schema=json_schema)
+
+    def test_json_schema_schedule_required_when_schedule_trigger_is_templated(self, json_schema):
+        """A templated trigger renders to true in some environment, which needs a cron."""
+        instance = self._config_instance(triggers={"schedule": "{{ env_type == 'prod' }}"})
         with pytest.raises(JsonSchemaValidationError, match="schedule"):
             validate(instance=instance, schema=json_schema)
 

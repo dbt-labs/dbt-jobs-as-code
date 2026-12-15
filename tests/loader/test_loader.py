@@ -1,6 +1,7 @@
 import textwrap
 
 import pytest
+from pydantic import ValidationError
 
 from dbt_jobs_as_code.loader.load import (
     LoadingJobsYAMLError,
@@ -765,3 +766,35 @@ class TestAnyFileDeclaresJobsKey:
             )
             is True
         )
+
+
+class TestScheduleOptionalWhenTriggerOff:
+    JOB_TEMPLATE = """
+jobs:
+  job1:
+    account_id: 1
+    project_id: 2
+    environment_id: 3
+    name: Job
+    settings: {}
+    execute_steps: [dbt build]
+    run_generate_sources: false
+    generate_docs: false
+    triggers:
+      schedule: {{ env_type == 'prod' }}
+"""
+
+    def _load(self, tmp_path, env_type):
+        config = tmp_path / "config.yml"
+        vars_file = tmp_path / "vars.yml"
+        config.write_text(self.JOB_TEMPLATE)
+        vars_file.write_text(f"env_type: {env_type}\n")
+        return load_job_configuration([str(config)], [str(vars_file)])
+
+    def test_job_without_schedule_loads_when_the_templated_trigger_renders_false(self, tmp_path):
+        config = self._load(tmp_path, "dev")
+        assert config.jobs["job1"].triggers.schedule is False
+
+    def test_job_without_schedule_fails_when_the_templated_trigger_renders_true(self, tmp_path):
+        with pytest.raises(ValidationError, match="schedule"):
+            self._load(tmp_path, "prod")

@@ -21,6 +21,7 @@ from dbt_jobs_as_code.schemas.common_types import (
 from dbt_jobs_as_code.schemas.custom_environment_variable import CustomEnvironmentVariable
 
 JOB_TYPES_WITHOUT_SCHEDULE = ["ci", "merge"]
+DEFAULT_CRON = "0 0 1 1 *"
 
 # Characters allowed in a YAML identifier key (embedded as [[identifier]] in job names).
 # Must match the character class used when extracting identifiers from job names.
@@ -65,13 +66,20 @@ def filter_jobs_by_import_filter(
 
 
 def _job_definition_json_schema_extra(schema: dict) -> None:
-    """Make 'schedule' conditionally required based on job_type, and forbid setting
-    both self_deferring and deferring_job_definition_id -- mirrors
-    validate_self_deferring_exclusive() so IDEs/`jsonschema` can catch the conflict
-    without running Python."""
+    """Make 'schedule' required only for jobs that use one (not CI/merge jobs, and not
+    jobs whose schedule trigger is off), and forbid setting both self_deferring and
+    deferring_job_definition_id -- mirrors validate_self_deferring_exclusive() so
+    IDEs/`jsonschema` can catch the conflict without running Python.
+
+    A templated trigger (a string) is not known to be off, so it still requires a schedule."""
     schema["if"] = {
-        "properties": {"job_type": {"enum": JOB_TYPES_WITHOUT_SCHEDULE}},
-        "required": ["job_type"],
+        "anyOf": [
+            {
+                "properties": {"job_type": {"enum": JOB_TYPES_WITHOUT_SCHEDULE}},
+                "required": ["job_type"],
+            },
+            {"properties": {"triggers": {"properties": {"schedule": {"const": False}}}}},
+        ]
     }
     schema["then"] = {}
     schema["else"] = {"required": ["schedule"]}
@@ -308,20 +316,23 @@ class JobDefinition(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def default_schedule_for_ci_merge(self):
-        """Default schedule for CI and merge jobs, require it for other job types."""
+    def default_schedule_when_not_needed(self):
+        """Default the schedule of jobs that don't use one: CI and merge jobs, and jobs
+        whose schedule trigger is off. It is required when the schedule trigger is on."""
         if self.schedule is None:
-            if self.job_type in JOB_TYPES_WITHOUT_SCHEDULE:
-                self.schedule = Schedule(cron="0 0 1 1 *")
+            if self.job_type in JOB_TYPES_WITHOUT_SCHEDULE or not self.triggers.schedule:
+                self.schedule = Schedule(cron=DEFAULT_CRON)
             else:
-                raise ValueError(f"'schedule' is required for '{self.job_type}' jobs")
+                raise ValueError(
+                    f"'schedule' is required for '{self.job_type}' jobs when 'triggers.schedule' is true"
+                )
         return self
 
     @model_validator(mode="after")
     def validate_cron_expression(self):
         """Validate the cron expression and include job ID in error message if invalid."""
         assert self.schedule is not None, (
-            "default_schedule_for_ci_merge runs first and always sets a schedule or raises"
+            "default_schedule_when_not_needed runs first and always sets a schedule or raises"
         )
         if not Schedule.validate_cron(self.schedule.cron):
             job_id_str = f" (Job ID: {self.id})" if self.id is not None else ""
