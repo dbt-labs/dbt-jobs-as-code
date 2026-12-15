@@ -1,5 +1,8 @@
 from unittest.mock import Mock
 
+import pytest
+from loguru import logger
+
 from dbt_jobs_as_code.client import DBTCloudException
 from dbt_jobs_as_code.cloud_yaml_mapping.change_set import BuildChangeSetOptions, Change, ChangeSet
 
@@ -386,3 +389,54 @@ def test_change_set_apply_all_success():
 
     # Verify apply_success is True
     assert change_set.apply_success is True
+
+
+def _change(identifier: str, sync_function) -> Change:
+    return Change(
+        identifier=identifier,
+        type="job",
+        action="create",
+        proj_id=123,
+        env_id=456,
+        sync_function=sync_function,
+        parameters={},
+    )
+
+
+@pytest.fixture
+def error_logs():
+    messages: list[str] = []
+    handler_id = logger.add(messages.append, level="ERROR", format="{message}")
+    yield messages
+    logger.remove(handler_id)
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("bad value"), KeyError("missing"), DBTCloudException("api said no")]
+)
+def test_change_set_apply_records_any_exception_as_a_failed_change_and_continues(
+    error, error_logs
+):
+    failing = Mock(side_effect=error)
+    next_change = Mock()
+    change_set = ChangeSet()
+    change_set.append(_change("job1", failing))
+    change_set.append(_change("job2", next_change))
+
+    change_set.apply()
+
+    next_change.assert_called_once()
+    assert change_set.apply_success is False
+    assert any("job1" in m and str(error.args[0]) in m for m in error_logs)
+
+
+def test_change_set_apply_stops_on_an_unexpected_exception_with_fail_fast():
+    next_change = Mock()
+    change_set = ChangeSet()
+    change_set.append(_change("job1", Mock(side_effect=ValueError("bad value"))))
+    change_set.append(_change("job2", next_change))
+
+    change_set.apply(fail_fast=True)
+
+    next_change.assert_not_called()
+    assert change_set.apply_success is False
