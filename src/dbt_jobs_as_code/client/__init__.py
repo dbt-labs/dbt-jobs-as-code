@@ -5,6 +5,7 @@ from typing import Any
 import requests
 from importlib_metadata import version
 from loguru import logger
+from pydantic import ValidationError
 from urllib3.exceptions import InsecureRequestWarning
 
 from dbt_jobs_as_code.schemas.custom_environment_variable import (
@@ -252,7 +253,62 @@ class DBTCloud:
 
         if self._use_desc_for_id:
             jobs = [DBTCloud._pre_process_job_data(job) for job in jobs]
-        return [JobDefinition(**job) for job in jobs]
+
+        return self._build_job_definitions(jobs)
+
+    @staticmethod
+    def _build_job_definitions(raw_jobs: list[dict]) -> list[JobDefinition]:
+        """Turn the jobs returned by the API into JobDefinitions.
+
+        A job that fails validation is skipped with a warning, unless it has an
+        [[identifier]] (meaning dbt-jobs-as-code manages it): those raise, listing all of them.
+        """
+        valid_jobs: list[JobDefinition] = []
+        invalid_managed_jobs: list[str] = []
+        for raw_job in raw_jobs:
+            try:
+                valid_jobs.append(JobDefinition(**raw_job))
+            except ValueError as e:
+                summary = DBTCloud._describe_invalid_job(raw_job, e)
+                if DBTCloud._is_managed(raw_job):
+                    invalid_managed_jobs.append(summary)
+                else:
+                    logger.warning(
+                        f"Skipping a job that is not managed by dbt-jobs-as-code: {summary}"
+                    )
+
+        if invalid_managed_jobs:
+            raise DBTCloudException(
+                "Some jobs managed by dbt-jobs-as-code are invalid in dbt Cloud:\n"
+                + "\n".join(invalid_managed_jobs)
+            )
+        return valid_jobs
+
+    @staticmethod
+    def _is_managed(raw_job: dict) -> bool:
+        """True if the job name has an [[identifier]] tag, which dbt-jobs-as-code adds to the jobs it manages.
+
+        A tag that can't be parsed, like [[a:b:c]], still counts: the job was tagged by the tool.
+        """
+        try:
+            return (
+                JobDefinition._extract_identifier_from_name(raw_job.get("name") or "").identifier
+                is not None
+            )
+        except ValueError:
+            return True
+
+    @staticmethod
+    def _describe_invalid_job(raw_job: dict, error: ValueError) -> str:
+        reasons = (
+            "; ".join(e["msg"] for e in error.errors())
+            if isinstance(error, ValidationError)
+            else str(error)
+        )
+        return (
+            f"job {raw_job.get('id')} '{raw_job.get('name')}' "
+            f"(project {raw_job.get('project_id')}, environment {raw_job.get('environment_id')}): {reasons}"
+        )
 
     def _fetch_jobs(self, project_ids: list[int], environment_id: int | None) -> list[dict]:
         offset = 0

@@ -171,10 +171,13 @@ class ChangeSet(BaseModel):
                     applied_change["job_id"] = job_definition_id
 
                 self.applied_changes.append(applied_change)
-            except DBTCloudException:
+            except Exception as e:
                 self.apply_success = False
+                logger.error(f"Operation failed for {change}: {e}")
+                if not isinstance(e, DBTCloudException):
+                    logger.opt(exception=True).debug("Unexpected error while applying the change")
                 if fail_fast:
-                    logger.error(f"Operation failed for {change}, stopping due to --fail-fast")
+                    logger.error(f"Stopping due to --fail-fast after {change}")
                     break
 
 
