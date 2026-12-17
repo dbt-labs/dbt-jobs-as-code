@@ -80,6 +80,7 @@ pythonpath = [
 beartype_packages = 'src'
 markers = [
     "not_in_parallel: marks tests that can't run in parallel",
+    "integration: calls the dbt Cloud API, needs DBT_API_KEY (skipped when it is not set)",
 ]
 
 [tool.ruff]
