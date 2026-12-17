@@ -9,6 +9,8 @@ from loguru import logger
 from dbt_jobs_as_code.client import DBTCloud
 from dbt_jobs_as_code.main import cli
 
+pytestmark = pytest.mark.integration
+
 ACCOUNT_ID = int(os.getenv("DBT_ACCOUNT_ID", 0))
 PROJECT_ID = int(os.getenv("DBT_PROJECT_ID", 0))
 ENV_ID = int(os.getenv("DBT_ENV_ID", 0))

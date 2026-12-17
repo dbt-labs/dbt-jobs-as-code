@@ -5,6 +5,8 @@ from pydantic_core import ValidationError
 
 from dbt_jobs_as_code.client import DBTCloud
 
+pytestmark = pytest.mark.integration
+
 DBT_ACCOUNT_ID = int(os.getenv("DBT_ACCOUNT_ID", 0))
 DBT_API_KEY = os.getenv("DBT_API_KEY")
 DBT_BASE_URL = os.getenv("DBT_BASE_URL", "")

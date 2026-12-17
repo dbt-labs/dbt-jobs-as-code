@@ -1,0 +1,57 @@
+name: Integration tests
+
+# Runs the tests that call the dbt Cloud API, which need secrets.
+#
+# The secrets are environment secrets, not repository secrets, so only this job can read them:
+# - integration-tests: PRs from branches of this repo, and the weekly run on main.
+# - integration-tests-external: PRs from forks. It has required reviewers, so a maintainer
+#   approves every run after reading the code. A new push starts a new run that needs a new
+#   approval, and each run checks out the exact commit it was started for.
+#
+# pull_request_target always uses this file as it is on main, so a PR can't change it.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository && 'integration-tests-external' || 'integration-tests' }}
+    permissions:
+      contents: read
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # actions/checkout@v4
+      with:
+        # The commit the run was started for, never the branch name
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        persist-credentials: false
+
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # actions/setup-python@v5
+      with:
+        python-version: "3.13"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39 # astral-sh/setup-uv@v3
+
+    - name: Run integration tests
+      run: make test-integration
+      env:
+        DBT_BASE_URL: ${{ secrets.DBT_BASE_URL }}
+        DBT_API_KEY: ${{ secrets.DBT_API_KEY }}
+        DBT_JOB_ID: ${{ secrets.DBT_JOB_ID }}
+        DBT_ACCOUNT_ID: ${{ secrets.DBT_ACCOUNT_ID }}
+        DBT_PROJECT_ID: ${{ secrets.DBT_PROJECT_ID }}
+        DBT_ENV_ID: ${{ secrets.DBT_ENV_ID }}
